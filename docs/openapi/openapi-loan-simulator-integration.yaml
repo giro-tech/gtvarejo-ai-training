@@ -1,0 +1,560 @@
+openapi: 3.0.3
+info:
+  title: GT Payroll Loan Simulator Layer — API de Integração
+  description: |
+    API interna de simulação de empréstimo consignado (GTBanker Loan Simulator Layer).
+
+    ## Funcionalidades
+
+    - **Simulação direta** (`POST /api/simulations/simulate`): informa o valor do empréstimo e obtém parcelas, custos e tributos calculados.
+    - **Simulação reversa por parcela** (`POST /api/simulations/simulate-by-installment`): informa o valor desejado da parcela e o serviço resolve o principal (`loanAmount`) por convergência iterativa, retornando métricas de convergência e a simulação completa (incluindo persistência com `integrationReference`).
+
+    ## Autenticação e contexto
+
+    - Requer **JWT** com authority `ROLE_INTERNAL` (header `Authorization: Bearer {token}`).
+    - Requer header **`Organization-Key`**: chave da organização (tenant) para carregar políticas e persistir a simulação.
+
+    ## Erros
+
+    Validação de entrada (Bean Validation) e erros de negócio são retornados no formato **RFC 7807** (`application/problem+json`) conforme configuração Spring Boot do serviço.
+  version: 1.0.0
+  contact:
+    name: Giro Tech
+    email: suporte@giro.tech
+
+servers:
+  - url: http://localhost:8083
+    description: Produção
+  - url: http://localhost:8083
+    description: Staging
+  - url: http://localhost:8083
+    description: Desenvolvimento local
+
+tags:
+  - name: Simulations
+    description: Simulação de empréstimo (integração interna)
+
+paths:
+  /api/simulations/simulate:
+    post:
+      tags:
+        - Simulations
+      summary: Simular empréstimo por valor do principal
+      operationId: simulateLoan
+      description: |
+        Calcula a simulação a partir do **valor do empréstimo** (`loanAmount`), taxa mensal, quantidade de parcelas e parâmetros de cálculo/financiamento.
+        Persiste a simulação e retorna o detalhamento (parcelas, IOF, tarifa, CET, etc.).
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrganizationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoanSimulationRequest'
+            examples:
+              exemploBasico:
+                summary: Exemplo — 36 parcelas
+                value:
+                  numberOfInstallments: 36
+                  loanDate: '2025-03-01'
+                  firstInstallmentDueDate: '2025-04-01'
+                  loanMonthlyTax: 1.99
+                  loanAmount: 10000.00
+                  fareAmount: 0.00
+                  personType: INDIVIDUAL
+                  iofRateType: INDIVIDUAL
+                  calculation:
+                    termDaysCalculation: CONTINUOUS_DAYS
+                    graceCalculation: NO_GRACE
+                    limitIofCalculation: CLOSED_YEAR_365_DAYS
+                    amortizationMethod: PRICE
+                  financing:
+                    iofFinancing: IOF_FINANCED
+                    fareFinancing: FARE_NOT_FINANCED
+      responses:
+        '200':
+          description: Simulação calculada e persistida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulatedLoanResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/simulations/simulate-by-installment:
+    post:
+      tags:
+        - Simulations
+      summary: Simular empréstimo por valor da parcela (simulação reversa)
+      operationId: simulateByInstallment
+      description: |
+        Resolve o **valor do principal** (`loanAmount`) de forma que a primeira parcela (referência de comparação na convergência) se aproxime de `targetInstallmentAmount`.
+
+        O fluxo utiliza ajuste iterativo; a resposta inclui:
+        - `resolvedLoanAmount` (campo `loanAmount` no corpo): principal encontrado
+        - `targetInstallmentAmount`, `actualInstallmentAmount`, `convergenceDelta`
+        - `iterations`, `converged`
+        - `simulation`: mesmo payload de simulação completa que o endpoint direto (`SimulatedLoanResponse`), incluindo `integrationReference` e lista de parcelas
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrganizationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReverseSimulationRequest'
+            examples:
+              exemploReverso:
+                summary: Exemplo — parcela alvo R$ 500,00
+                value:
+                  numberOfInstallments: 36
+                  loanDate: '2025-03-01'
+                  firstInstallmentDueDate: '2025-04-01'
+                  loanMonthlyTax: 1.99
+                  targetInstallmentAmount: 500.00
+                  fareAmount: 0.00
+                  personType: INDIVIDUAL
+                  iofRateType: INDIVIDUAL
+                  calculation:
+                    termDaysCalculation: CONTINUOUS_DAYS
+                    graceCalculation: NO_GRACE
+                    limitIofCalculation: CLOSED_YEAR_365_DAYS
+                    amortizationMethod: PRICE
+                  financing:
+                    iofFinancing: IOF_FINANCED
+                    fareFinancing: FARE_NOT_FINANCED
+      responses:
+        '200':
+          description: Simulação reversa concluída (com métricas de convergência e simulação completa)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReverseSimulationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Token JWT de serviço interno. O principal deve incluir authority `ROLE_INTERNAL`.
+
+  parameters:
+    OrganizationKey:
+      name: Organization-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+      description: Identificador da organização (tenant) para resolução de configuração e persistência da simulação.
+
+  responses:
+    Unauthorized:
+      description: Token ausente ou inválido
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: "Autenticado mas sem permissão (ex.: authority diferente de ROLE_INTERNAL)"
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BadRequest:
+      description: Payload inválido (validação Bean Validation) ou regra de negócio
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      description: Formato legado/alternativo de erro (quando não RFC 7807).
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+
+    ProblemDetail:
+      type: object
+      description: RFC 7807 Problem Details (campos típicos Spring)
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        properties:
+          type: object
+          additionalProperties: true
+
+    LoanSimulationRequest:
+      type: object
+      required:
+        - numberOfInstallments
+        - loanDate
+        - firstInstallmentDueDate
+        - loanMonthlyTax
+        - loanAmount
+        - fareAmount
+        - personType
+        - iofRateType
+        - calculation
+        - financing
+      properties:
+        numberOfInstallments:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 99
+          description: Quantidade de parcelas (1 a 99).
+        loanDate:
+          type: string
+          format: date
+          description: Data de contratação/liberação do empréstimo.
+        firstInstallmentDueDate:
+          type: string
+          format: date
+          description: Data de vencimento da primeira parcela.
+        loanMonthlyTax:
+          type: number
+          format: decimal
+          minimum: 0
+          description: Taxa de juros mensal (percentual). Até 4 dígitos inteiros e 10 casas decimais.
+        loanAmount:
+          type: number
+          format: decimal
+          minimum: 0.01
+          description: Valor do empréstimo (principal). Até 9 dígitos inteiros e 2 decimais.
+        fareAmount:
+          type: number
+          format: decimal
+          minimum: 0
+          description: Valor da tarifa. Até 9 dígitos inteiros e 2 decimais.
+        personType:
+          $ref: '#/components/schemas/PersonType'
+        iofRateType:
+          $ref: '#/components/schemas/IofRateType'
+        calculation:
+          $ref: '#/components/schemas/CalculationSettings'
+        financing:
+          $ref: '#/components/schemas/FinancingSettings'
+
+    ReverseSimulationRequest:
+      type: object
+      required:
+        - numberOfInstallments
+        - loanDate
+        - firstInstallmentDueDate
+        - loanMonthlyTax
+        - targetInstallmentAmount
+        - fareAmount
+        - personType
+        - iofRateType
+        - calculation
+        - financing
+      properties:
+        numberOfInstallments:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 99
+          description: Quantidade de parcelas (1 a 99).
+        loanDate:
+          type: string
+          format: date
+          description: Data de contratação/liberação do empréstimo.
+        firstInstallmentDueDate:
+          type: string
+          format: date
+          description: Data de vencimento da primeira parcela.
+        loanMonthlyTax:
+          type: number
+          format: decimal
+          minimum: 0
+          maximum: 9999.9999999999
+          description: Taxa de juros mensal (percentual). Máximo 4 dígitos inteiros e 10 casas decimais.
+        targetInstallmentAmount:
+          type: number
+          format: decimal
+          minimum: 0.01
+          maximum: 999999999.99
+          description: |
+            Valor alvo da parcela para o qual o serviço resolve o principal.
+            Até 9 dígitos inteiros e 2 decimais.
+        fareAmount:
+          type: number
+          format: decimal
+          minimum: 0
+          maximum: 999999999.99
+          description: Valor da tarifa. Até 9 dígitos inteiros e 2 decimais.
+        personType:
+          $ref: '#/components/schemas/PersonType'
+        iofRateType:
+          $ref: '#/components/schemas/IofRateType'
+        calculation:
+          $ref: '#/components/schemas/CalculationSettings'
+        financing:
+          $ref: '#/components/schemas/FinancingSettings'
+
+    CalculationSettings:
+      type: object
+      required:
+        - termDaysCalculation
+        - graceCalculation
+        - limitIofCalculation
+        - amortizationMethod
+      properties:
+        termDaysCalculation:
+          $ref: '#/components/schemas/TermDaysCalculation'
+        graceCalculation:
+          $ref: '#/components/schemas/GraceCalculation'
+        limitIofCalculation:
+          $ref: '#/components/schemas/LimitIofCalculation'
+        amortizationMethod:
+          $ref: '#/components/schemas/AmortizationMethod'
+
+    FinancingSettings:
+      type: object
+      required:
+        - iofFinancing
+        - fareFinancing
+      properties:
+        iofFinancing:
+          $ref: '#/components/schemas/IofFinancing'
+        fareFinancing:
+          $ref: '#/components/schemas/FareFinancing'
+
+    PersonType:
+      type: string
+      enum:
+        - CORPORATION
+        - INDIVIDUAL
+      description: Tipo de pessoa (pessoa jurídica ou física).
+
+    IofRateType:
+      type: string
+      enum:
+        - INDIVIDUAL
+        - CORPORATION
+        - INDIVIDUAL_MICROENTREPRENEUR_WITHIN_LIMIT
+        - INDIVIDUAL_MICROENTREPRENEUR_OVER_LIMIT
+        - CORPORATION_SIMPLE_TAX_REGIME_WITHIN_LIMIT
+        - CORPORATION_SIMPLE_TAX_REGIME_OVER_LIMIT
+      description: Faixa/regime de IOF aplicável ao tomador.
+
+    AmortizationMethod:
+      type: string
+      enum:
+        - PRICE
+      description: Sistema de amortização (atualmente apenas PRICE).
+
+    GraceCalculation:
+      type: string
+      enum:
+        - AS_FROM_31_DAYS
+        - AS_FROM_32_DAYS
+        - NO_GRACE
+      description: Regra de carência para cálculo de dias.
+
+    LimitIofCalculation:
+      type: string
+      enum:
+        - CLOSED_YEAR_365_DAYS
+        - CLOSED_YEAR_360_DAYS
+      description: Convenção de ano para limite de IOF (365 ou 360 dias).
+
+    TermDaysCalculation:
+      type: string
+      enum:
+        - CONTINUOUS_DAYS
+        - CLOSED_MONTH_30_DAYS
+      description: Estratégia de contagem de dias do prazo da parcela (dias corridos vs. mês fechado 30 dias).
+
+    FareFinancing:
+      type: string
+      enum:
+        - FARE_FINANCED
+        - FARE_NOT_FINANCED
+      description: Tarifa financiada ou não no fluxo de caixa.
+
+    IofFinancing:
+      type: string
+      enum:
+        - IOF_FINANCED
+        - IOF_NOT_FINANCED
+      description: IOF financiado ou não no fluxo de caixa.
+
+    ReverseSimulationResponse:
+      type: object
+      properties:
+        loanAmount:
+          type: number
+          format: decimal
+          description: Principal resolvido pela simulação reversa (valor do empréstimo).
+        targetInstallmentAmount:
+          type: number
+          format: decimal
+          description: Parcela alvo informada na requisição.
+        actualInstallmentAmount:
+          type: number
+          format: decimal
+          description: Valor da primeira parcela após a simulação com o principal resolvido.
+        convergenceDelta:
+          type: number
+          format: decimal
+          description: |
+            Diferença absoluta entre `actualInstallmentAmount` e `targetInstallmentAmount`
+            (|atual - alvo|).
+        iterations:
+          type: integer
+          format: int32
+          description: Número de iterações do algoritmo de ajuste.
+        converged:
+          type: boolean
+          description: Indica se o resultado ficou dentro da tolerância configurada para a parcela alvo.
+        simulation:
+          $ref: '#/components/schemas/SimulatedLoanResponse'
+          description: Simulação completa (mesmo contrato do endpoint direto), incluindo referência de integração.
+
+    SimulatedLoanResponse:
+      type: object
+      properties:
+        integrationReference:
+          type: string
+          description: Referência única da simulação persistida (integração).
+        numberOfInstallments:
+          type: integer
+          format: int32
+        loanDate:
+          type: string
+          format: date
+        firstInstallmentDueDate:
+          type: string
+          format: date
+        lastInstallmentDueDate:
+          type: string
+          format: date
+        loanMonthlyTax:
+          type: number
+          format: decimal
+        loanYearlyTax:
+          type: number
+          format: decimal
+        fareAmount:
+          type: number
+          format: decimal
+        iofAmount:
+          type: number
+          format: decimal
+        loanAmount:
+          type: number
+          format: decimal
+        firstInstallmentAmount:
+          type: number
+          format: decimal
+        taxesAmount:
+          type: number
+          format: decimal
+        disbursementAmount:
+          type: number
+          format: decimal
+        financedAmount:
+          type: number
+          format: decimal
+        debitAmount:
+          type: number
+          format: decimal
+        effectiveMonthlyCost:
+          type: number
+          format: decimal
+          description: CET mensal (efetivo).
+        effectiveYearlyCost:
+          type: number
+          format: decimal
+          description: CET anual (efetivo).
+        dailyIof:
+          type: number
+          format: decimal
+        additionalIof:
+          type: number
+          format: decimal
+        limitTaxableIofAmount:
+          type: number
+          format: decimal
+          nullable: true
+          description: Limite tributável de IOF quando aplicável; pode ser nulo.
+        installments:
+          type: array
+          items:
+            $ref: '#/components/schemas/SimulatedLoanInstallmentResponse'
+
+    SimulatedLoanInstallmentResponse:
+      type: object
+      properties:
+        installmentNumber:
+          type: integer
+          format: int32
+        termDays:
+          type: integer
+          format: int64
+          description: Prazo em dias considerado para a parcela.
+        dueDate:
+          type: string
+          format: date
+        installmentAmount:
+          type: number
+          format: decimal
+        taxAmount:
+          type: number
+          format: decimal
+        outstandingBalance:
+          type: number
+          format: decimal
+        amortizedCapital:
+          type: number
+          format: decimal
+        iofAmount:
+          type: number
+          format: decimal
+        dailyIofAmount:
+          type: number
+          format: decimal
+        additionalIofAmount:
+          type: number
+          format: decimal

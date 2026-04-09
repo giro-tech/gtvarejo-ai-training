@@ -1,0 +1,19 @@
+spring:
+  main:
+    banner-mode: off
+
+loan-simulator:
+  enabled: false
+  base-url: http://localhost:8083
+  api-key: test-key
+  organization: test-org
+  source-key: gtvarejo
+  effective-cost-method: RATE_FORMULA
+  grace-interest-method: SIMPLE_INTEREST
+  timeout:
+    connect: 5s
+    read: 30s
+    write: 10s
+  connection-pool:
+    max-connections: 5
+    keep-alive: 2m

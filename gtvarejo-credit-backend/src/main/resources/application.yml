@@ -1,0 +1,29 @@
+spring:
+  application:
+    name: gtvarejo-credit-backend
+
+loan-simulator:
+  api:
+    enabled: ${LOAN_SIMULATOR_ENABLED:true}
+    base-url: ${LOAN_SIMULATOR_BASE_URL:http://localhost:8083}
+    api-key: ${LOAN_SIMULATOR_API_KEY:changeme}
+    organization-key: ${LOAN_SIMULATOR_ORGANIZATION_KEY:default}
+    source-key: ${LOAN_SIMULATOR_SOURCE_KEY:gtvarejo}
+    effective-cost-method: ${LOAN_SIMULATOR_EFFECTIVE_COST_METHOD:RATE_FORMULA}
+    grace-interest-method: ${LOAN_SIMULATOR_GRACE_INTEREST_METHOD:SIMPLE_INTEREST}
+    timeout:
+      connect: ${LOAN_SIMULATOR_TIMEOUT_CONNECT:PT5S}
+      read: ${LOAN_SIMULATOR_TIMEOUT_READ:PT30S}
+    connection-pool:
+      max-idle: ${LOAN_SIMULATOR_POOL_MAX_IDLE:5}
+      keep-alive: ${LOAN_SIMULATOR_POOL_KEEP_ALIVE:PT2M}
+
+application:
+  cors:
+    allowed-origin-patterns:
+      - "http://localhost:*"
+      - "http://127.0.0.1:*"
+    allowed-methods: GET,POST,PUT,DELETE,OPTIONS
+    allowed-headers: "Content-Type,Accept,Authorization,X-Requested-With"
+    allow-credentials: true
+    max-age: 1800
