@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: GT Payroll Loan Simulator Layer — API de Integração
+  title: Loan Simulator - API de Integração
   description: |
-    API interna de simulação de empréstimo consignado (GTBanker Loan Simulator Layer).
+    API simulação de empréstimo consignado.
 
     ## Funcionalidades
 
